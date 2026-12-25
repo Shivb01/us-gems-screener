@@ -2,241 +2,633 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>US Gems Screener</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 20px; background: #0f172a; color: #e2e8f0; }
-    .top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-    .meta { color: #94a3b8; font-size: 13px; }
-    .controls, .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-    input, select, button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 7px 11px; border-radius: 6px; font-size: 13px; }
-    button { cursor: pointer; }
-    button.active { background: #2563eb; border-color: #3b82f6; }
-    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 8px; overflow: hidden; }
-    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #334155; font-size: 13px; }
-    th { background: #0b1220; color: #93c5fd; cursor: pointer; user-select: none; }
-    tr:hover { background: #273549; cursor: pointer; }
-    #chartBox { margin-top: 16px; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 14px; display: none; }
-    canvas { width: 100%; height: 220px; display: block; }
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --green:#22c55e; --red:#ef4444; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
+    header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .brand { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; }
+    .tabs { display: flex; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; position: relative; }
+    button, select, input, textarea, a.ext-btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
+    input, textarea { cursor: text; }
+    button.active { background: var(--accent); color: #0f172a; font-weight: 600; border-color: var(--accent); }
+    .mcap-box { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); }
+    .mcap-box input { width: 76px; padding: 5px 7px; }
+
+    .mobile-bar { display: none; }
+    .layout { display: grid; grid-template-columns: 1.3fr 1fr; height: calc(100vh - 104px); }
+    .layout.mode-2 { grid-template-columns: 0.95fr 1.45fr; }
+    .layout.mode-3 { grid-template-columns: 0.72fr 1.72fr; }
+    .layout.full-charts { grid-template-columns: 0px 1fr; }
+    .layout.full-charts .table-wrap { display: none; }
+
+    .table-wrap { overflow: auto; border-right: 1px solid var(--border); min-width: 0; position: relative; -webkit-overflow-scrolling: touch; }
+    table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; background: var(--bg); }
+    th { position: sticky; top: 0; background: var(--card); cursor: pointer; user-select: none; z-index: 3; }
+
+    th.col-rank, td.col-rank { position: sticky; left: 0; text-align: center; width: 38px; min-width: 38px; max-width: 38px; z-index: 2; }
+    th.col-sym, td.col-sym { position: sticky; left: 38px; text-align: left; max-width: 190px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--border); z-index: 2; }
+    th.col-rank, th.col-sym { z-index: 5; background: var(--card); }
+    th.col-ind, td.col-ind { text-align: left; max-width: 155px; overflow: hidden; text-overflow: ellipsis; color: #cbd5e1; }
+
+    tr:hover td { background: #162236; }
+    tr.selected td { background: #172e49; }
+    .sym-link { color: var(--accent); font-weight: 600; cursor: pointer; }
+    .wl-btn { padding: 4px 8px; font-size: 11px; }
+    .wl-btn.saved { background: #14532d; border-color: var(--green); color: #bbf7d0; }
+
+    .chart-panel { display: flex; flex-direction: column; padding: 10px 14px; gap: 8px; min-width: 0; position: relative; }
+    .chart-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .controls-row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+
+    .ind-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 2px 0; }
+    .ind-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; font-size: 11.5px; background: var(--card); border: 1px solid var(--border); cursor: pointer; opacity: 0.45; white-space: nowrap; }
+    .ind-pill.on { opacity: 1; border-color: #64748b; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+    .charts-grid { flex: 1; display: grid; gap: 8px; min-height: 410px; grid-template-columns: 1fr; }
+    .charts-grid.cols-2 { grid-template-columns: 1fr 1fr; }
+    .charts-grid.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+
+    .chart-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 380px; background: #0f172a; }
+    .chart-box-label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 6px; }
+    .chart-canvas { flex: 1; width: 100%; min-height: 215px; }
+    .rsi-wrap { height: 98px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
+    .rsi-badge { position: absolute; top: 3px; left: 68px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+    .rsi-canvas { width: 100%; height: 100%; }
+    .macd-wrap { height: 118px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
+    .macd-badge { position: absolute; top: 3px; left: 68px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+    .macd-canvas { width: 100%; height: 100%; }
+    .muted { color: var(--muted); font-size: 12px; }
+
+    .popover-modal { position: absolute; top: 96px; right: 16px; z-index: 40; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: min(360px, 92vw); box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
+    .popover-modal.open { display: block; }
+    .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
+
+    @media (max-width: 960px) {
+      .desktop-hint { display: none; }
+      .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .tabs::-webkit-scrollbar, .ind-bar::-webkit-scrollbar { display: none; }
+      .tab-actions { margin-left: 0 !important; display: inline-flex; gap: 6px; }
+      .mobile-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 12px; background: #0b1220; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 25; }
+      .layout, .layout.mode-2, .layout.mode-3 { grid-template-columns: 1fr; height: auto; }
+      .layout.mob-list .chart-panel { display: none; }
+      .layout.mob-chart .table-wrap { display: none; }
+      .table-wrap { border-right: none; max-height: calc(100vh - 145px); }
+      .charts-grid.cols-2, .charts-grid.cols-3 { grid-template-columns: 1fr; }
+      #fullChartsBtn { display: none; }
+    }
   </style>
 </head>
 <body>
-  <div class="top">
-    <div>
-      <h1 style="margin:0 0 4px;">US Gems Screener (Filtered Only)</h1>
-      <div class="meta" id="meta">Loading us_data.json...</div>
+  <header>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <span class="brand">🇺🇸 US Gems Screener</span>
+      <span class="mcap-box">
+        <span>Benchmark:</span>
+        <select id="benchSelect" title="Select US Small/Mid Cap Benchmark"></select>
+      </span>
+      <span id="updated" class="muted">Loading...</span>
     </div>
-    <div class="controls">
-      <label for="benchSelect" class="meta">Benchmark:</label>
-      <select id="benchSelect"></select>
-      <button id="exportCsv">Export CSV</button>
+    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • HA overlays compute on HA bars</div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="monthly_rsi">1. Monthly RSI &gt; 60</button>
+    <button class="tab-btn" data-tab="weekly_rsi">2. Weekly RSI &gt; 60</button>
+    <button class="tab-btn" data-tab="high_52w">3. Near 52W High</button>
+    <button class="tab-btn" data-tab="cm_macd">4. Comp Mom × MACD</button>
+
+    <span class="mcap-box">
+      <span>MCap ($M):</span>
+      <input type="number" id="minMcapInput" placeholder="Min" min="0" step="100" value="500" />
+      <span>–</span>
+      <input type="number" id="maxMcapInput" placeholder="Max" min="0" step="500" />
+    </span>
+
+    <span class="tab-actions" style="margin-left:auto; display:flex; gap:6px;">
+      <select id="groupFilterSelect"><option value="">All</option></select>
+      <button id="downloadCsvBtn" title="Download current filtered list as CSV">⬇ CSV</button>
+      <button id="downloadJsonBtn" title="Download current filtered list as JSON">⬇ JSON</button>
+      <button id="wlFilterBtn">Watchlist (0)</button>
+      <button id="openSyncBtn">☁ Backup</button>
+    </span>
+  </div>
+
+  <div class="mobile-bar">
+    <div style="display:flex; gap:6px;">
+      <button id="mobListBtn" class="active" onclick="setMobilePane('list')">📋 List</button>
+      <button id="mobChartBtn" onclick="setMobilePane('chart')">📈 Chart</button>
+    </div>
+    <div style="display:flex; gap:6px;">
+      <button onclick="loadChart(selectedIndex - 1, false)">▼ Prev</button>
+      <button onclick="loadChart(selectedIndex + 1, false)">▲ Next</button>
     </div>
   </div>
 
-  <div class="tabs" id="tabs"></div>
-
-  <div class="controls">
-    <input id="searchInput" type="search" placeholder="Search symbol or name..." />
-    <select id="sectorFilter"><option value="">All Sectors</option></select>
-    <input id="minScore" type="number" min="0" max="100" step="1" placeholder="Min Score" style="width:110px;" />
-    <input id="minMcap" type="number" min="0" step="100" placeholder="Min MCap ($M)" style="width:130px;" />
+  <div class="popover-modal" id="syncModal">
+    <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+      <strong>US Watchlist Backup</strong>
+      <button onclick="document.getElementById('syncModal').classList.remove('open')">✕</button>
+    </div>
+    <textarea id="wlTransferBox" rows="4" style="width:100%; font-size:11px; margin-bottom:6px;"></textarea>
+    <div style="display:flex; gap:6px;">
+      <button id="copyWlBtn">Copy</button>
+      <button id="importWlBtn">Restore</button>
+    </div>
+    <div id="wlStatus" class="muted" style="margin-top:4px;"></div>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th data-col="rank">#</th>
-        <th data-col="symbol">Symbol</th>
-        <th data-col="name">Name</th>
-        <th data-col="sector">Sector</th>
-        <th data-col="cmp">CMP</th>
-        <th data-col="down_pct">Down %</th>
-        <th data-col="w_rsi">W-RSI</th>
-        <th data-col="m_rsi">M-RSI</th>
-        <th data-col="cm_diff">BM Diff</th>
-        <th data-col="mcap_m">MCap ($M)</th>
-        <th data-col="score">Score</th>
-      </tr>
-    </thead>
-    <tbody id="rows"></tbody>
-  </table>
+  <div class="layout mob-list" id="mainLayout">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="col-rank" data-col="rank">#</th>
+            <th class="col-sym" data-col="symbol">Symbol</th>
+            <th class="col-ind" data-col="industry">Industry</th>
+            <th data-col="score">Score</th>
+            <th data-col="cmp">CMP</th>
+            <th data-col="mcap_m">MCap ($M)</th>
+            <th data-col="pb">P/B</th>
+            <th data-col="roce">ROE%</th>
+            <th data-col="down_pct">Down%</th>
+            <th data-col="bm_diff">BM Diff</th>
+            <th>WL</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
 
-  <div id="chartBox">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-      <strong id="chartTitle">Chart</strong>
-      <div class="controls" style="margin:0;">
-        <button class="tfBtn active" data-tf="d">Daily</button>
-        <button class="tfBtn" data-tf="w">Weekly</button>
-        <button class="tfBtn" data-tf="m">Monthly</button>
-        <button id="closeChart">Close</button>
+    <div class="chart-panel">
+      <div class="chart-header">
+        <div>
+          <strong id="chartTitle">Select a stock</strong>
+          <span style="margin-left:6px; display:inline-flex; gap:4px;">
+            <a id="extLink1" class="ext-btn" target="_blank" rel="noopener">TradingView ↗</a>
+            <a id="extLink2" class="ext-btn" target="_blank" rel="noopener">Yahoo ↗</a>
+          </span>
+          <div id="chartMeta" class="muted"></div>
+        </div>
+        <div class="controls-row">
+          <button id="prevBtn">▼ Prev</button>
+          <button id="nextBtn">▲ Next</button>
+          <button id="haToggleBtn">HA: Off</button>
+          <button class="view-btn active" data-view="1">1 Chart</button>
+          <button class="view-btn" data-view="2">2 (1D+1W)</button>
+          <button class="view-btn" data-view="3">3 (1D+1W+1M)</button>
+          <button id="fullChartsBtn">⇔ Full</button>
+          <span id="singleTfGroup" style="display:inline-flex; gap:4px;">
+            <button class="tf-btn active" data-tf="d">1D</button>
+            <button class="tf-btn" data-tf="w">1W</button>
+            <button class="tf-btn" data-tf="m">1M</button>
+          </span>
+          <span style="display:inline-flex; gap:3px; border-left:1px solid var(--border); padding-left:5px;">
+            <button class="zoom-btn active" data-zoom="short">Short</button>
+            <button class="zoom-btn" data-zoom="med">Med</button>
+            <button class="zoom-btn" data-zoom="all">All</button>
+          </span>
+        </div>
       </div>
+
+      <div class="ind-bar">
+        <div id="indPills" style="display:inline-flex; gap:6px; flex-wrap:wrap;"></div>
+        <button id="openIndModalBtn" style="margin-left:auto; padding:3px 9px; font-size:11.5px;">⚙ MAs</button>
+      </div>
+
+      <div class="popover-modal" id="indModal">
+        <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+          <strong>Moving Averages</strong>
+          <button onclick="document.getElementById('indModal').classList.remove('open')">✕</button>
+        </div>
+        <div id="indEditorList"></div>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+          <button id="addIndBtn">+ Add MA</button>
+          <button id="resetIndBtn" style="margin-left:auto;">Reset</button>
+        </div>
+      </div>
+
+      <div class="charts-grid" id="chartsGrid"></div>
     </div>
-    <canvas id="priceCanvas" width="1100" height="220"></canvas>
   </div>
 
   <script>
-    const LABELS = {
-      high_52w: "52W High",
-      weekly_rsi: "Weekly RSI",
-      monthly_rsi: "Monthly RSI",
-      cm_macd: "Comp Mom + MACD"
-    };
-    let data = null, activeTab = "high_52w", activeBench = "^RUT", sortCol = "rank", sortAsc = true;
-    let selectedSym = null, activeTf = "d";
+    const BENCHMARK_CATALOG = [
+      { id: "^RUT", label: "Russell 2000 (Small Cap)" },
+      { id: "^MID", label: "S&P MidCap 400 (Mid Cap)" },
+      { id: "IJR",  label: "S&P SmallCap 600 ETF (IJR)" },
+      { id: "MDY",  label: "S&P MidCap 400 ETF (MDY)" },
+      { id: "VO",   label: "Vanguard Mid-Cap ETF (VO)" },
+      { id: "^GSPC", label: "S&P 500 (Large Cap Ref)" }
+    ];
 
-    function getRows() {
-      const q = document.getElementById("searchInput").value.trim().toLowerCase();
-      const sector = document.getElementById("sectorFilter").value;
-      const minScore = parseFloat(document.getElementById("minScore").value) || 0;
-      const minMcap = parseFloat(document.getElementById("minMcap").value) || 0;
+    let SNAPSHOT = null;
+    let activeBench = "^RUT";
+    let activeTab = "monthly_rsi";
+    let activeTf = "d";
+    let viewMode = 1;
+    let zoomMode = "short";
+    let fullCharts = false;
+    let heikinAshi = false;
+    let sortCol = "rank";
+    let sortAsc = true;
+    let watchlistOnly = false;
+    let groupFilter = "";
+    let minMcap = 500;
+    let maxMcap = null;
+    let selectedIndex = -1;
+    let currentRows = [];
+    let chartInstances = [];
 
-      let rows = ((data?.screens?.[activeTab]) || []).map((r) => ({
-        ...r,
-        cm_diff: r.cm_diffs?.[activeBench] ?? null
-      }));
-
-      rows = rows.filter((r) => {
-        if (q && !String(r.symbol).toLowerCase().includes(q) && !String(r.name).toLowerCase().includes(q)) return false;
-        if (sector && r.sector !== sector) return false;
-        if ((r.score ?? 0) < minScore) return false;
-        if ((r.mcap_m ?? 0) < minMcap) return false;
-        return true;
-      });
-
-      rows.sort((a, b) => {
-        const av = a[sortCol], bv = b[sortCol];
-        if (av == null && bv == null) return 0;
-        if (av == null) return 1;
-        if (bv == null) return -1;
-        return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * (sortAsc ? 1 : -1);
-      });
-      return rows;
+    const WL_KEY = "us_gems_watchlists_v1";
+    function cleanWL(raw) {
+      const o = raw && typeof raw === "object" ? raw : {};
+      const c = a => Array.isArray(a) ? [...new Set(a.map(x => String(x).trim().toUpperCase()).filter(Boolean))] : [];
+      return { monthly_rsi: c(o.monthly_rsi), weekly_rsi: c(o.weekly_rsi), high_52w: c(o.high_52w), cm_macd: c(o.cm_macd) };
+    }
+    let watchlists = cleanWL(JSON.parse(localStorage.getItem(WL_KEY) || "{}"));
+    function saveWL() {
+      watchlists = cleanWL(watchlists);
+      localStorage.setItem(WL_KEY, JSON.stringify(watchlists));
+      document.getElementById("wlTransferBox").value = JSON.stringify(watchlists);
     }
 
-    function drawChart() {
-      const series = data?.charts?.[selectedSym]?.[activeTf] || [];
-      const canvas = document.getElementById("priceCanvas");
-      const ctx = canvas.getContext("2d");
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (!series.length) return;
-      const closes = series.map((p) => p.c);
-      const min = Math.min(...closes), max = Math.max(...closes);
-      const span = (max - min) || 1;
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      closes.forEach((c, i) => {
-        const x = (i / Math.max(closes.length - 1, 1)) * (canvas.width - 20) + 10;
-        const y = canvas.height - 14 - ((c - min) / span) * (canvas.height - 28);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+    function normalizeBars(raw) {
+      if (!Array.isArray(raw)) return [];
+      return raw.map(p => ({
+        time: p.time || p.t,
+        open: Number(p.open ?? p.o ?? p.close ?? p.c),
+        high: Number(p.high ?? p.h ?? p.close ?? p.c),
+        low: Number(p.low ?? p.l ?? p.close ?? p.c),
+        close: Number(p.close ?? p.c),
+        volume: Number(p.volume ?? 0)
+      })).filter(b => b.time && Number.isFinite(b.close));
     }
 
-    function render() {
-      const tabsEl = document.getElementById("tabs");
-      tabsEl.innerHTML = "";
-      Object.keys(LABELS).forEach((k) => {
-        const cnt = data?.screens?.[k]?.length || 0;
-        const btn = document.createElement("button");
-        btn.textContent = `${LABELS[k]} (${cnt})`;
-        if (k === activeTab) btn.className = "active";
-        btn.onclick = () => { activeTab = k; render(); };
-        tabsEl.appendChild(btn);
-      });
+    function toHeikinAshi(bars) {
+      if (!bars.length) return [];
+      const out = [];
+      let prevOpen = bars[0].open, prevClose = bars[0].close;
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        const haClose = (b.open + b.high + b.low + b.close) / 4;
+        const haOpen = i === 0 ? (b.open + b.close) / 2 : (prevOpen + prevClose) / 2;
+        out.push({ time: b.time, open: +haOpen.toFixed(4), high: +Math.max(b.high, haOpen, haClose).toFixed(4), low: +Math.min(b.low, haOpen, haClose).toFixed(4), close: +haClose.toFixed(4), volume: b.volume });
+        prevOpen = haOpen; prevClose = haClose;
+      }
+      return out;
+    }
 
-      const rows = getRows();
-      document.getElementById("rows").innerHTML = rows.map((r) => `
-        <tr data-sym="${r.symbol}">
-          <td>${r.rank ?? ""}</td>
-          <td><strong>${r.symbol}</strong></td>
-          <td>${r.name ?? ""}</td>
-          <td>${r.sector ?? ""}</td>
-          <td>${r.cmp ?? ""}</td>
-          <td>${r.down_pct ?? ""}</td>
-          <td>${r.w_rsi ?? "-"}</td>
-          <td>${r.m_rsi ?? "-"}</td>
-          <td>${r.cm_diff ?? "-"}</td>
-          <td>${r.mcap_m ?? ""}</td>
-          <td><strong>${r.score ?? ""}</strong></td>
-        </tr>
-      `).join("");
+    const DEFAULT_MA = [
+      { type: "SMA", period: 200, color: "#fef08a", enabled: true },
+      { type: "EMA", period: 50,  color: "#3b82f6", enabled: true },
+      { type: "EMA", period: 20,  color: "#f472b6", enabled: true },
+    ];
+    let indicators = JSON.parse(JSON.stringify(DEFAULT_MA));
+    let extraInd = { rsi: true, cm: true };
 
-      document.querySelectorAll("#rows tr").forEach((tr) => {
-        tr.onclick = () => {
-          selectedSym = tr.dataset.sym;
-          document.getElementById("chartTitle").textContent = `${selectedSym} (${activeTf.toUpperCase()})`;
-          document.getElementById("chartBox").style.display = "block";
-          drawChart();
-        };
+    function computeSMA(pts, period) {
+      const out = []; let sum = 0;
+      for (let i = 0; i < pts.length; i++) { sum += pts[i].value; if (i >= period) sum -= pts[i - period].value; if (i >= period - 1) out.push({ time: pts[i].time, value: +(sum / period).toFixed(4) }); }
+      return out;
+    }
+    function computeEMA(pts, period) {
+      if (pts.length < period) return [];
+      const k = 2 / (period + 1);
+      let sum = 0; for (let i = 0; i < period; i++) sum += pts[i].value;
+      let ema = sum / period;
+      const out = [{ time: pts[period - 1].time, value: +ema.toFixed(4) }];
+      for (let i = period; i < pts.length; i++) { ema = pts[i].value * k + ema * (1 - k); out.push({ time: pts[i].time, value: +ema.toFixed(4) }); }
+      return out;
+    }
+    function computeRSI(pts, period = 14) {
+      if (pts.length <= period) return pts.map(p => ({ time: p.time }));
+      const out = [{ time: pts[0].time }];
+      let g = 0, l = 0;
+      for (let i = 1; i <= period; i++) { const d = pts[i].value - pts[i - 1].value; if (d >= 0) g += d; else l -= d; if (i < period) out.push({ time: pts[i].time }); }
+      let ag = g / period, al = l / period;
+      out.push({ time: pts[period].time, value: +(al === 0 ? 100 : 100 - 100 / (1 + ag / al)).toFixed(2) });
+      for (let i = period + 1; i < pts.length; i++) {
+        const d = pts[i].value - pts[i - 1].value;
+        ag = (ag * (period - 1) + (d > 0 ? d : 0)) / period;
+        al = (al * (period - 1) + (d < 0 ? -d : 0)) / period;
+        out.push({ time: pts[i].time, value: +(al === 0 ? 100 : 100 - 100 / (1 + ag / al)).toFixed(2) });
+      }
+      return out;
+    }
+    function getBenchmarkMap(tf) {
+      if (!SNAPSHOT) return null;
+      if (SNAPSHOT.benchmarks?.[activeBench]?.[tf]) return SNAPSHOT.benchmarks[activeBench][tf];
+      return SNAPSHOT.benchmark?.[tf] || null;
+    }
+    function computeComparativeMomentum(pts, benchMap) {
+      if (!benchMap || !pts.length) return pts.map(p => ({ time: p.time }));
+      const ratioPts = []; let lastB = null;
+      for (let i = 0; i < pts.length; i++) { const t = pts[i].time; if (benchMap[t] > 0) lastB = benchMap[t]; if (lastB > 0) ratioPts.push({ time: t, value: pts[i].value / lastB }); }
+      const e20 = computeEMA(ratioPts, 20), e5 = computeEMA(e20, 5);
+      const e20Map = {}; e20.forEach(p => e20Map[p.time] = p.value);
+      const cmMap = {}; e5.forEach(p => { const diff = e20Map[p.time] - p.value; cmMap[p.time] = { time: p.time, value: diff, color: diff >= 0 ? "#38bdf8" : "#92400e" }; });
+      return pts.map(p => cmMap[p.time] || { time: p.time });
+    }
+    function computeMACD(pts) {
+      const e12 = computeEMA(pts, 12), e26 = computeEMA(pts, 26);
+      const m12 = {}; e12.forEach(p => m12[p.time] = p.value);
+      const raw = [], mm = {};
+      e26.forEach(p => { if (m12[p.time] !== undefined) { const pt = { time: p.time, value: +(m12[p.time] - p.value).toFixed(4) }; raw.push(pt); mm[p.time] = pt; } });
+      const sigRaw = computeEMA(raw, 9), sm = {}; sigRaw.forEach(p => sm[p.time] = p);
+      const hm = {};
+      raw.forEach(p => { if (sm[p.time] !== undefined) { const h = p.value - sm[p.time].value; hm[p.time] = { time: p.time, value: +h.toFixed(4), color: h >= 0 ? "rgba(34,197,94,0.45)" : "rgba(239,68,68,0.45)" }; } });
+      return { macdLine: pts.map(p => mm[p.time] || { time: p.time }), sigLine: pts.map(p => sm[p.time] || { time: p.time }), hist: pts.map(p => hm[p.time] || { time: p.time }) };
+    }
+
+    function renderIndControls() {
+      document.getElementById("indPills").innerHTML =
+        indicators.map((ind, i) => `<span class="ind-pill ${ind.enabled ? 'on' : ''}" onclick="toggleInd(${i})"><span class="dot" style="background:${ind.color};"></span>${ind.period} ${ind.type}</span>`).join("") +
+        `<span class="ind-pill ${extraInd.rsi ? 'on' : ''}" onclick="toggleEx('rsi')"><span class="dot" style="background:#a855f7;"></span>RSI</span>` +
+        `<span class="ind-pill ${extraInd.cm ? 'on' : ''}" onclick="toggleEx('cm')"><span class="dot" style="background:#38bdf8;"></span>MACD+CM</span>`;
+      document.getElementById("indEditorList").innerHTML = indicators.map((ind, i) => `
+        <div class="ind-row">
+          <input type="checkbox" ${ind.enabled ? "checked" : ""} onchange="indicators[${i}].enabled=this.checked;renderIndControls();redrawChart();" />
+          <select onchange="indicators[${i}].type=this.value;renderIndControls();redrawChart();"><option ${ind.type==='SMA'?'selected':''}>SMA</option><option ${ind.type==='EMA'?'selected':''}>EMA</option></select>
+          <input type="number" value="${ind.period}" onchange="indicators[${i}].period=parseInt(this.value,10)||10;renderIndControls();redrawChart();" />
+          <input type="color" value="${ind.color}" style="padding:1px;height:28px;width:34px;" onchange="indicators[${i}].color=this.value;renderIndControls();redrawChart();" />
+          <button onclick="indicators.splice(${i},1);renderIndControls();redrawChart();">✕</button>
+        </div>`).join("");
+    }
+    window.toggleInd = i => { indicators[i].enabled = !indicators[i].enabled; renderIndControls(); redrawChart(); };
+    window.toggleEx = k => { extraInd[k] = !extraInd[k]; renderIndControls(); rebuildChartGrid(); redrawChart(); };
+    function redrawChart() { if (selectedIndex >= 0) loadChart(selectedIndex, false); }
+
+    function rebuildChartGrid() {
+      chartInstances.forEach(c => { try { c.ro.disconnect(); c.chart.remove(); } catch{} try { c.rsiRo?.disconnect(); c.rsiChart?.remove(); } catch{} try { c.macdRo?.disconnect(); c.macdChart?.remove(); } catch{} });
+      chartInstances = [];
+      const layout = document.getElementById("mainLayout");
+      layout.classList.toggle("mode-2", viewMode === 2);
+      layout.classList.toggle("mode-3", viewMode === 3);
+      layout.classList.toggle("full-charts", fullCharts);
+      document.getElementById("singleTfGroup").style.display = viewMode === 1 ? "inline-flex" : "none";
+      const grid = document.getElementById("chartsGrid");
+      grid.className = "charts-grid" + (viewMode === 2 ? " cols-2" : viewMode === 3 ? " cols-3" : "");
+      const panes = viewMode === 1 ? [{ tf: activeTf, title: activeTf.toUpperCase() }] : viewMode === 2 ? [{ tf: "d", title: "1D" }, { tf: "w", title: "1W" }] : [{ tf: "d", title: "1D" }, { tf: "w", title: "1W" }, { tf: "m", title: "1M" }];
+      const modeTag = heikinAshi ? " (HA)" : "";
+      grid.innerHTML = panes.map((p, i) => `
+        <div class="chart-box">
+          <div class="chart-box-label"><span>${p.title}${modeTag}</span><span id="paneInfo_${i}"></span></div>
+          <div class="chart-canvas" id="chartCanvas_${i}"></div>
+          ${extraInd.rsi ? `<div class="rsi-wrap"><div class="rsi-badge" id="rsiVal_${i}">RSI(14)</div><div class="rsi-canvas" id="rsiCanvas_${i}"></div></div>` : ""}
+          ${extraInd.cm ? `<div class="macd-wrap"><div class="macd-badge" id="cmVal_${i}">MACD + Comp Mom (${activeBench})</div><div class="macd-canvas" id="macdCanvas_${i}"></div></div>` : ""}
+        </div>`).join("");
+
+      panes.forEach((p, i) => {
+        const el = document.getElementById(`chartCanvas_${i}`);
+        const chart = LightweightCharts.createChart(el, {
+          layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
+          grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
+          timeScale: { borderColor: "#334155", visible: !extraInd.rsi && !extraInd.cm },
+          rightPriceScale: { borderColor: "#334155", minimumWidth: 62 },
+          leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" },
+        });
+        const mainSeries = chart.addCandlestickSeries({ upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444" });
+        const ro = new ResizeObserver(() => { if (el.clientWidth > 0 && el.clientHeight > 0) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); });
+        ro.observe(el);
+
+        let rsiChart = null, rsiSeries = null, rsiRo = null;
+        if (extraInd.rsi) {
+          const rEl = document.getElementById(`rsiCanvas_${i}`);
+          rsiChart = LightweightCharts.createChart(rEl, { layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" }, grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } }, timeScale: { borderColor: "#334155", visible: !extraInd.cm }, rightPriceScale: { borderColor: "#334155", minimumWidth: 62 }, leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" } });
+          rsiSeries = rsiChart.addLineSeries({ color: "#a855f7", lineWidth: 1.6, priceLineVisible: false, autoscaleInfoProvider: () => ({ priceRange: { minValue: 25, maxValue: 80 } }) });
+          rsiSeries.createPriceLine({ price: 60, color: "#22c55e", lineWidth: 1, lineStyle: 2, title: "60" });
+          rsiSeries.createPriceLine({ price: 40, color: "#ef4444", lineWidth: 1, lineStyle: 2, title: "40" });
+          rsiRo = new ResizeObserver(() => { if (rEl.clientWidth > 0 && rEl.clientHeight > 0) rsiChart.applyOptions({ width: rEl.clientWidth, height: rEl.clientHeight }); });
+          rsiRo.observe(rEl);
+        }
+
+        let macdChart = null, macdSeries = null, sigSeries = null, histSeries = null, cmSeries = null, macdRo = null;
+        if (extraInd.cm) {
+          const mEl = document.getElementById(`macdCanvas_${i}`);
+          macdChart = LightweightCharts.createChart(mEl, { layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" }, grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } }, timeScale: { borderColor: "#334155", visible: true }, rightPriceScale: { borderColor: "#334155", minimumWidth: 62 }, leftPriceScale: { visible: true, borderColor: "#334155", minimumWidth: 62 } });
+          histSeries = macdChart.addHistogramSeries({ priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
+          macdSeries = macdChart.addLineSeries({ color: "#94a3b8", lineWidth: 1.2, priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
+          sigSeries = macdChart.addLineSeries({ color: "#f97316", lineWidth: 1.2, priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
+          cmSeries = macdChart.addLineSeries({ priceScaleId: "left", lineWidth: 2, priceLineVisible: false });
+          macdRo = new ResizeObserver(() => { if (mEl.clientWidth > 0 && mEl.clientHeight > 0) macdChart.applyOptions({ width: mEl.clientWidth, height: mEl.clientHeight }); });
+          macdRo.observe(mEl);
+        }
+
+        let syncing = false;
+        const syncAll = (src, range) => { if (syncing || !range) return; syncing = true; [chart, rsiChart, macdChart].forEach(c => { if (c && c !== src) c.timeScale().setVisibleLogicalRange(range); }); syncing = false; };
+        chart.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(chart, r));
+        rsiChart?.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(rsiChart, r));
+        macdChart?.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(macdChart, r));
+
+        chartInstances.push({ tf: p.tf, chart, mainSeries, maSeries: [], ro, rsiChart, rsiSeries, rsiRo, macdChart, macdSeries, sigSeries, histSeries, cmSeries, macdRo });
       });
     }
 
-    fetch(`./us_data.json?t=${Date.now()}`, { cache: "no-store" })
-      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-      .then((json) => {
-        data = json;
-        const sel = document.getElementById("benchSelect");
-        const benches = json.benchmarks || {};
-        sel.innerHTML = Object.values(benches).map((b) =>
-          `<option value="${b.id}">${b.label} (${b.resolved_symbol})</option>`
-        ).join("");
-        activeBench = json.default_benchmark || Object.keys(benches)[0] || "^RUT";
-        sel.value = activeBench;
-        sel.onchange = () => { activeBench = sel.value; render(); };
+    function loadChart(index, switchMob = false) {
+      if (!SNAPSHOT || !currentRows.length) return;
+      selectedIndex = Math.max(0, Math.min(index, currentRows.length - 1));
+      const row = currentRows[selectedIndex];
+      const sym = String(row.symbol);
 
-        const sectors = new Set();
-        Object.values(json.screens || {}).flat().forEach((r) => r.sector && sectors.add(r.sector));
-        const secEl = document.getElementById("sectorFilter");
-        [...sectors].sort().forEach((s) => {
-          const op = document.createElement("option");
-          op.value = s; op.textContent = s; secEl.appendChild(op);
+      document.getElementById("chartTitle").textContent = `#${row.rank} ${sym}`;
+      document.getElementById("chartMeta").textContent = `Score ${row.score ?? "-"} | ${row.industry || ""} | BM: ${activeBench}`;
+      document.getElementById("extLink1").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(sym)}`;
+      document.getElementById("extLink2").href = `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}`;
+
+      if (switchMob && window.innerWidth <= 960) setMobilePane("chart");
+
+      chartInstances.forEach((inst, i) => {
+        inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch{} });
+        inst.maSeries = [];
+
+        const baseBars = normalizeBars(SNAPSHOT.charts?.[sym]?.[inst.tf]);
+        const bars = heikinAshi ? toHeikinAshi(baseBars) : baseBars;
+        inst.mainSeries.setData(bars);
+
+        const closePts = bars.map(b => ({ time: b.time, value: b.close }));
+        if (inst.rsiSeries && closePts.length) {
+          const rsiData = computeRSI(closePts, 14);
+          inst.rsiSeries.setData(rsiData);
+          const last = [...rsiData].reverse().find(p => p.value !== undefined);
+          if (last) document.getElementById(`rsiVal_${i}`).textContent = `RSI(14): ${last.value}`;
+        }
+        if (inst.macdChart && closePts.length >= 30) {
+          const { macdLine, sigLine, hist } = computeMACD(closePts);
+          inst.histSeries.setData(hist); inst.macdSeries.setData(macdLine); inst.sigSeries.setData(sigLine);
+          const cmData = computeComparativeMomentum(closePts, getBenchmarkMap(inst.tf));
+          inst.cmSeries.setData(cmData);
+          const lastCm = [...cmData].reverse().find(p => p.value !== undefined);
+          if (lastCm) document.getElementById(`cmVal_${i}`).innerHTML = `MACD + CM (${activeBench}): <strong style="color:${lastCm.color}">${lastCm.value.toFixed(6)}</strong>`;
+        }
+
+        indicators.forEach(ind => {
+          if (!ind.enabled || closePts.length < ind.period) return;
+          const ma = ind.type === "SMA" ? computeSMA(closePts, ind.period) : computeEMA(closePts, ind.period);
+          const line = inst.chart.addLineSeries({ color: ind.color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
+          line.setData(ma); inst.maSeries.push(line);
         });
 
-        activeTab = Object.keys(LABELS).find((k) => (json.screens?.[k]?.length || 0) > 0) || "high_52w";
-        document.getElementById("meta").textContent = `Updated: ${json.updated_at || "n/a"}`;
-        render();
-      })
-      .catch((err) => {
-        document.getElementById("meta").textContent = `Failed to load us_data.json: ${err.message}`;
-      });
-
-    ["searchInput", "sectorFilter", "minScore", "minMcap"].forEach((id) =>
-      document.getElementById(id).addEventListener("input", render)
-    );
-    document.querySelectorAll("th[data-col]").forEach((th) => {
-      th.onclick = () => {
-        const col = th.dataset.col;
-        sortAsc = sortCol === col ? !sortAsc : false;
-        sortCol = col;
-        render();
-      };
-    });
-    document.querySelectorAll(".tfBtn").forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll(".tfBtn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        activeTf = btn.dataset.tf;
-        if (selectedSym) {
-          document.getElementById("chartTitle").textContent = `${selectedSym} (${activeTf.toUpperCase()})`;
-          drawChart();
+        const total = bars.length;
+        if (zoomMode === "all") inst.chart.timeScale().fitContent();
+        else {
+          const vis = { short: { d: 80, w: 38, m: 24 }, med: { d: 160, w: 75, m: 48 } }[zoomMode][inst.tf] || 80;
+          const range = { from: Math.max(0, total - vis), to: total + 2 };
+          inst.chart.timeScale().setVisibleLogicalRange(range);
+          inst.rsiChart?.timeScale().setVisibleLogicalRange(range);
+          inst.macdChart?.timeScale().setVisibleLogicalRange(range);
         }
+      });
+      document.querySelectorAll("#tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === selectedIndex));
+    }
+
+    function computeRowBmDiff(row) {
+      if (row.cm_diffs && row.cm_diffs[activeBench] != null) return Number(row.cm_diffs[activeBench]);
+      const bars = normalizeBars(SNAPSHOT?.charts?.[row.symbol]?.w);
+      const bmMap = getBenchmarkMap("w");
+      if (!bars.length || !bmMap) return row.cm_diff ?? null;
+      const cm = computeComparativeMomentum(bars.map(b => ({ time: b.time, value: b.close })), bmMap);
+      const last = [...cm].reverse().find(p => p.value !== undefined);
+      return last ? Number(last.value.toFixed(6)) : (row.cm_diff ?? null);
+    }
+
+    function renderTable(reset = true) {
+      const wl = watchlists[activeTab] || [];
+      document.getElementById("wlFilterBtn").textContent = watchlistOnly ? `Watchlist (${wl.length}) ✓` : `Watchlist (${wl.length})`;
+      if (!SNAPSHOT) return;
+
+      let rows = (SNAPSHOT.screens?.[activeTab] || []).map(r => ({ ...r, bm_diff: computeRowBmDiff(r) }));
+      if (minMcap !== null && !Number.isNaN(minMcap)) rows = rows.filter(r => r.mcap_m == null || Number(r.mcap_m) >= minMcap);
+      if (maxMcap !== null && !Number.isNaN(maxMcap)) rows = rows.filter(r => r.mcap_m == null || Number(r.mcap_m) <= maxMcap);
+
+      const sel = document.getElementById("groupFilterSelect");
+      const groups = [...new Set(rows.map(r => r.industry || "Other"))].sort();
+      sel.innerHTML = `<option value="">All (${rows.length})</option>` + groups.map(g => `<option value="${g}" ${g === groupFilter ? "selected" : ""}>${g}</option>`).join("");
+      if (groupFilter) rows = rows.filter(r => (r.industry || "Other") === groupFilter);
+      if (watchlistOnly) rows = rows.filter(r => wl.includes(String(r.symbol).toUpperCase()));
+
+      rows.forEach((r, i) => { r.rank = i + 1; });
+      rows.sort((a, b) => {
+        const va = a[sortCol] ?? (sortAsc ? 1e9 : -1e9), vb = b[sortCol] ?? (sortAsc ? 1e9 : -1e9);
+        return typeof va === "string" ? (sortAsc ? va.localeCompare(vb) : vb.localeCompare(va)) : (sortAsc ? va - vb : vb - va);
+      });
+      currentRows = rows;
+      selectedIndex = rows.length ? (reset ? 0 : Math.min(selectedIndex, rows.length - 1)) : -1;
+
+      document.getElementById("tbody").innerHTML = rows.map((r, i) => {
+        const sym = String(r.symbol);
+        const inWl = wl.includes(sym.toUpperCase());
+        return `<tr onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}">
+          <td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${sym}</td><td class="col-ind">${r.industry || "-"}</td>
+          <td><strong>${r.score ?? "-"}</strong></td><td>${r.cmp ?? "-"}</td><td>${r.mcap_m ?? "-"}</td>
+          <td>${r.pb ?? "-"}</td><td>${r.roce ?? "-"}</td><td>${r.down_pct ?? "-"}%</td>
+          <td>${r.bm_diff != null ? Number(r.bm_diff).toFixed(4) : "-"}</td>
+          <td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${sym}',event)">${inWl?'✓':'+'}</button></td></tr>`;
+      }).join("");
+
+      if (selectedIndex >= 0) loadChart(selectedIndex, false);
+    }
+
+    window.toggleWL = (sym, e) => {
+      e.stopPropagation();
+      const key = String(sym).toUpperCase();
+      const arr = watchlists[activeTab];
+      const idx = arr.indexOf(key);
+      if (idx >= 0) arr.splice(idx, 1); else arr.push(key);
+      saveWL(); renderTable(false);
+    };
+
+    function populateBenchmarks(json) {
+      const sel = document.getElementById("benchSelect");
+      const options = BENCHMARK_CATALOG.map(opt => {
+        const info = json.benchmarks?.[opt.id];
+        const symTag = info?.resolved_symbol && info.resolved_symbol !== opt.id ? ` → ${info.resolved_symbol}` : "";
+        return { id: opt.id, label: `${opt.label}${symTag}` };
+      });
+      sel.innerHTML = options.map(o => `<option value="${o.id}">${o.label}</option>`).join("");
+      const preferred = json.default_benchmark || json.benchmark?.symbol || "^RUT";
+      activeBench = options.some(o => o.id === preferred) ? preferred : "^RUT";
+      sel.value = activeBench;
+      sel.onchange = () => {
+        activeBench = sel.value;
+        rebuildChartGrid();
+        renderTable(false);
       };
+    }
+
+    function exportCurrent(fmt) {
+      if (!currentRows.length) return;
+      const base = `us_${activeTab}_${activeBench}_${new Date().toISOString().slice(0,10)}`;
+      if (fmt === "json") {
+        const blob = new Blob([JSON.stringify(currentRows, null, 2)], { type: "application/json" });
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${base}.json`; a.click();
+        return;
+      }
+      const cols = ["rank","symbol","industry","score","cmp","mcap_m","pb","roce","down_pct","bm_diff"];
+      const csv = [cols.join(","), ...currentRows.map(r => cols.map(c => JSON.stringify(r[c] ?? "")).join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${base}.csv`; a.click();
+    }
+
+    function setMobilePane(pane) {
+      const layout = document.getElementById("mainLayout");
+      layout.classList.toggle("mob-list", pane === "list");
+      layout.classList.toggle("mob-chart", pane === "chart");
+      document.getElementById("mobListBtn").classList.toggle("active", pane === "list");
+      document.getElementById("mobChartBtn").classList.toggle("active", pane === "chart");
+    }
+
+    document.querySelectorAll(".tab-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".tab-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); activeTab = b.dataset.tab; groupFilter = ""; renderTable(true); });
+    document.querySelectorAll("th[data-col]").forEach(th => th.onclick = () => { const c = th.dataset.col; sortAsc = sortCol === c ? !sortAsc : true; sortCol = c; renderTable(false); });
+    document.getElementById("minMcapInput").oninput = e => { minMcap = e.target.value === "" ? null : Number(e.target.value); renderTable(true); };
+    document.getElementById("maxMcapInput").oninput = e => { maxMcap = e.target.value === "" ? null : Number(e.target.value); renderTable(true); };
+    document.getElementById("groupFilterSelect").onchange = e => { groupFilter = e.target.value; renderTable(true); };
+    document.getElementById("downloadCsvBtn").onclick = () => exportCurrent("csv");
+    document.getElementById("downloadJsonBtn").onclick = () => exportCurrent("json");
+    document.getElementById("wlFilterBtn").onclick = () => { watchlistOnly = !watchlistOnly; renderTable(true); };
+    document.getElementById("haToggleBtn").onclick = e => { heikinAshi = !heikinAshi; e.target.classList.toggle("active", heikinAshi); e.target.textContent = heikinAshi ? "HA: On" : "HA: Off"; rebuildChartGrid(); redrawChart(); };
+    document.querySelectorAll(".view-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".view-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); viewMode = parseInt(b.dataset.view, 10); rebuildChartGrid(); redrawChart(); });
+    document.querySelectorAll(".tf-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".tf-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); activeTf = b.dataset.tf; rebuildChartGrid(); redrawChart(); });
+    document.querySelectorAll(".zoom-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".zoom-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); zoomMode = b.dataset.zoom; redrawChart(); });
+    document.getElementById("fullChartsBtn").onclick = () => { fullCharts = !fullCharts; rebuildChartGrid(); redrawChart(); };
+    document.getElementById("prevBtn").onclick = () => loadChart(selectedIndex - 1, false);
+    document.getElementById("nextBtn").onclick = () => loadChart(selectedIndex + 1, false);
+    document.getElementById("openIndModalBtn").onclick = () => document.getElementById("indModal").classList.toggle("open");
+    document.getElementById("addIndBtn").onclick = () => { indicators.push({ type: "EMA", period: 100, color: "#f59e0b", enabled: true }); renderIndControls(); redrawChart(); };
+    document.getElementById("resetIndBtn").onclick = () => { indicators = JSON.parse(JSON.stringify(DEFAULT_MA)); renderIndControls(); redrawChart(); };
+    document.getElementById("openSyncBtn").onclick = () => { document.getElementById("wlTransferBox").value = JSON.stringify(watchlists); document.getElementById("syncModal").classList.toggle("open"); };
+    document.getElementById("copyWlBtn").onclick = () => { navigator.clipboard?.writeText(document.getElementById("wlTransferBox").value); document.getElementById("wlStatus").textContent = "Copied"; };
+    document.getElementById("importWlBtn").onclick = () => {
+      try { watchlists = cleanWL(JSON.parse(document.getElementById("wlTransferBox").value)); saveWL(); renderTable(false); document.getElementById("wlStatus").textContent = "✓ Restored"; }
+      catch { document.getElementById("wlStatus").textContent = "Invalid JSON"; }
+    };
+    document.addEventListener("keydown", e => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "ArrowUp") { e.preventDefault(); loadChart(selectedIndex + 1, false); }
+      if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1, false); }
     });
-    document.getElementById("closeChart").onclick = () => {
-      document.getElementById("chartBox").style.display = "none";
-    };
-    document.getElementById("exportCsv").onclick = () => {
-      const rows = getRows();
-      if (!rows.length) return;
-      const cols = ["rank", "symbol", "name", "sector", "cmp", "down_pct", "w_rsi", "m_rsi", "cm_diff", "mcap_m", "score"];
-      const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => JSON.stringify(r[c] ?? "")).join(","))].join("\n");
-      const blob = new Blob([csv], { type: "text/csv" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `us_${activeTab}_${activeBench}.csv`;
-      a.click();
-    };
+
+    renderIndControls();
+    rebuildChartGrid();
+    populateBenchmarks({ benchmarks: {} });
+
+    fetch(`./us_data.json?t=${Date.now()}`, { cache: "no-store" })
+      .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then(json => {
+        SNAPSHOT = json;
+        document.getElementById("updated").textContent = `Updated: ${json.updated_at || "n/a"}`;
+        populateBenchmarks(json);
+        rebuildChartGrid();
+        renderTable(true);
+      })
+      .catch(err => {
+        document.getElementById("updated").textContent = `Failed to load us_data.json: ${err.message}`;
+      });
   </script>
 </body>
 </html>
