@@ -17,9 +17,15 @@ IST = timezone(timedelta(hours=5, minutes=30))
 US_SYMBOLS_CACHE = "us_symbols.json"
 OUT_FILE = "us_data.json"
 
+BENCHMARK_OPTIONS = [
+    {"id": "^RUT", "label": "Russell 2000 (Small Cap)", "fallbacks": ["^RUT", "IWM"]},
+    {"id": "^MID", "label": "S&P MidCap 400 (Mid Cap)", "fallbacks": ["^MID", "^SP400", "IJH", "MDY"]},
+    {"id": "IJR", "label": "S&P SmallCap 600 Proxy (IJR)", "fallbacks": ["IJR", "^RUT"]},
+    {"id": "VO", "label": "US Mid-Cap Equity Proxy (VO)", "fallbacks": ["VO", "MDY"]},
+]
+
 
 def get_us_symbols():
-    """Fetch US equity symbols (NASDAQ + NYSE) with cache fallback."""
     urls = [
         "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
         "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt",
@@ -54,16 +60,12 @@ def get_us_symbols():
     if len(symbols) > 500:
         with open(US_SYMBOLS_CACHE, "w", encoding="utf-8") as f:
             json.dump(symbols, f)
-        print(f"Loaded {len(symbols)} US equity symbols.")
         return symbols
-
     if os.path.exists(US_SYMBOLS_CACHE):
         with open(US_SYMBOLS_CACHE, "r", encoding="utf-8") as f:
             cached = json.load(f)
         if len(cached) > 200:
-            print(f"Loaded {len(cached)} US symbols from cache.")
             return cached
-
     return ["AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "AMD", "PLTR", "AVGO"]
 
 
@@ -80,7 +82,6 @@ def extract_symbol_df(raw, sym, is_single):
         if isinstance(sdf.columns, pd.MultiIndex):
             sdf.columns = sdf.columns.get_level_values(0)
         return sdf.dropna(subset=["Close"])
-
     if not isinstance(raw.columns, pd.MultiIndex):
         return None
     lvl0 = set(raw.columns.get_level_values(0))
@@ -96,25 +97,35 @@ def extract_symbol_df(raw, sym, is_single):
     return sdf.dropna(subset=["Close"])
 
 
-def fetch_us_benchmark():
-    for ticker in ["^RUT", "^GSPC"]:
-        try:
-            df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False, threads=False)
-            if df is None or df.empty or len(df) < 100:
-                continue
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            df = df.dropna(subset=["Close"])
-            d_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in df.iterrows()}
-            w_df = resample_ohlc(df, "W-FRI")
-            w_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in w_df.iterrows()}
-            m_df = resample_ohlc(df, "ME")
-            m_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in m_df.iterrows()}
-            print(f"Loaded US benchmark ({ticker}): {len(d_map)} daily bars.")
-            return {"symbol": ticker, "d": d_map, "w": w_map, "m": m_map}
-        except Exception as e:
-            print(f"Benchmark failed ({ticker}): {e}")
-    return {"symbol": "unavailable", "d": {}, "w": {}, "m": {}}
+def fetch_benchmarks():
+    out = {}
+    for opt in BENCHMARK_OPTIONS:
+        loaded = None
+        for ticker in opt["fallbacks"]:
+            try:
+                df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False, threads=False)
+                if df is None or df.empty or len(df) < 100:
+                    continue
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+                df = df.dropna(subset=["Close"])
+                w_df = resample_ohlc(df, "W-FRI")
+                m_df = resample_ohlc(df, "ME")
+                loaded = {
+                    "id": opt["id"],
+                    "label": opt["label"],
+                    "resolved_symbol": ticker,
+                    "d": {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in df.iterrows()},
+                    "w": {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in w_df.iterrows()},
+                    "m": {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in m_df.iterrows()},
+                }
+                print(f"Benchmark {opt['id']} -> {ticker} ({len(loaded['w'])} weekly bars)")
+                break
+            except Exception as e:
+                print(f"Benchmark fallback failed ({ticker}): {e}")
+        if loaded:
+            out[opt["id"]] = loaded
+    return out
 
 
 def calc_rsi(series, period=14):
@@ -145,7 +156,6 @@ def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
 
     ema20_r = ratio_s.ewm(span=20, adjust=False).mean()
     diff_s = ema20_r - ema20_r.ewm(span=5, adjust=False).mean()
-
     macd_s = closes.ewm(span=12, adjust=False).mean() - closes.ewm(span=26, adjust=False).mean()
     sig_s = macd_s.ewm(span=9, adjust=False).mean()
 
@@ -164,7 +174,6 @@ def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
 
     d_norm = (aligned["diff"] - d_min) / (d_max - d_min)
     m_norm = (aligned["macd"] - m_min) / (m_max - m_min)
-
     crossed_up = any(
         (d_norm.iloc[k - 1] <= m_norm.iloc[k - 1]) and (d_norm.iloc[k] > m_norm.iloc[k])
         for k in range(-lookback_weeks, 0)
@@ -172,16 +181,15 @@ def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
     return bool(crossed_up), round(latest_diff, 6)
 
 
-def format_candles(df, limit=500):
+def format_candles(df, limit=250):
     sub = df.tail(limit)
     return [
         {
-            "time": idx.strftime("%Y-%m-%d"),
-            "open": round(float(r["Open"]), 2),
-            "high": round(float(r["High"]), 2),
-            "low": round(float(r["Low"]), 2),
-            "close": round(float(r["Close"]), 2),
-            "volume": int(r["Volume"]) if ("Volume" in r and pd.notna(r["Volume"])) else 0,
+            "t": idx.strftime("%Y-%m-%d"),
+            "o": round(float(r["Open"]), 2),
+            "h": round(float(r["High"]), 2),
+            "l": round(float(r["Low"]), 2),
+            "c": round(float(r["Close"]), 2),
         }
         for idx, r in sub.iterrows()
     ]
@@ -197,17 +205,11 @@ def fetch_us_fundamentals(sym):
                 info = t.info or {}
             if info:
                 break
-        except Exception as e:
-            if attempt == 1:
-                print(f"Fund .info failed for {sym}: {e}")
+        except Exception:
             time.sleep(1.0 * (attempt + 1))
 
     mcap_usd = info.get("marketCap")
-    if not mcap_usd:
-        return None
-
-    mcap_m = float(mcap_usd) / 1e6
-    if mcap_m < DEFAULT_MIN_MCAP_M:
+    if not mcap_usd or (float(mcap_usd) / 1e6) < DEFAULT_MIN_MCAP_M:
         return None
 
     roe = info.get("returnOnEquity")
@@ -222,14 +224,13 @@ def fetch_us_fundamentals(sym):
         "name": info.get("shortName") or sym,
         "sector": sector,
         "industry": info.get("industry") or sector,
-        "mcap_m": round(mcap_m, 1),
+        "mcap_m": round(float(mcap_usd) / 1e6, 1),
         "pb": round(pb, 2) if isinstance(pb, (int, float)) and pb > 0 else None,
         "roce": round(roe * 100, 2) if isinstance(roe, (int, float)) else None,
         "ps": round(ps, 2) if isinstance(ps, (int, float)) and ps > 0 else None,
         "sales_growth": round(rev_g * 100, 2) if isinstance(rev_g, (int, float)) else None,
         "pe": round(pe, 2) if isinstance(pe, (int, float)) and pe > 0 else None,
         "de": round(de / 100, 2) if isinstance(de, (int, float)) else None,
-        "quarters": [],
     }
 
 
@@ -255,14 +256,12 @@ def score_and_rank(records):
 
 
 def main():
-    start_ts = time.time()
     symbols = get_us_symbols()
-    benchmark = fetch_us_benchmark()
+    benchmarks = fetch_benchmarks()
+    default_bench_id = "^RUT" if "^RUT" in benchmarks else next(iter(benchmarks.keys()), None)
+    default_bench_w = benchmarks[default_bench_id]["w"] if default_bench_id else {}
 
-    raw_dfs = {}
-    candidate_scores = {}
-    valid_bars = 0
-
+    raw_dfs, candidate_scores = {}, {}
     for i in range(0, len(symbols), BATCH_SIZE):
         batch = symbols[i : i + BATCH_SIZE]
         raw = None
@@ -274,9 +273,8 @@ def main():
                 )
                 if raw is not None and not raw.empty:
                     break
-            except Exception as e:
-                print(f"Batch error (attempt {attempt + 1}): {e}")
-            time.sleep(1.5 * (attempt + 1))
+            except Exception:
+                time.sleep(1.5 * (attempt + 1))
 
         is_single = len(batch) == 1
         for sym in batch:
@@ -284,7 +282,6 @@ def main():
                 sdf = extract_symbol_df(raw, sym, is_single)
                 if sdf is None or len(sdf) < 200:
                     continue
-                valid_bars += 1
                 last_close = float(sdf["Close"].iloc[-1])
                 if last_close < MIN_PRICE:
                     continue
@@ -293,35 +290,31 @@ def main():
 
                 w_df = resample_ohlc(sdf, "W-FRI")
                 w_rsi = calc_rsi(w_df["Close"], 14)
-                near_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 56
-
                 m_df = resample_ohlc(sdf, "ME")
                 m_rsi = calc_rsi(m_df["Close"], 14)
+
+                near_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 56
                 near_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 56
+                near_cm, _ = check_comp_mom_macd_cross(w_df, default_bench_w, lookback_weeks=5)
 
-                near_cm_macd, _ = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
-                if near_monthly or near_weekly or (ratio_52w > 0.76) or near_cm_macd:
+                if near_monthly or near_weekly or (ratio_52w > 0.76) or near_cm:
                     raw_dfs[sym] = sdf
-                    candidate_scores[sym] = ratio_52w + (0.2 if near_cm_macd else 0.0)
-            except Exception as e:
-                print(f"Skip {sym}: {e}")
-        time.sleep(0.5)
+                    candidate_scores[sym] = ratio_52w + (0.2 if near_cm else 0.0)
+            except Exception:
+                continue
+        time.sleep(0.4)
 
-    print(f"Valid OHLCV symbols: {valid_bars} | Candidates: {len(candidate_scores)}")
     cand_list = [
         sym for sym, _ in sorted(candidate_scores.items(), key=lambda x: x[1], reverse=True)[:MAX_FUND_CANDIDATES]
     ]
 
     passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": [], "cm_macd": []}
-    tech_cache, fund_map = {}, {}
-    fund_ok = 0
+    fund_map, tech_map, charts = {}, {}, {}
 
     for sym in cand_list:
         f = fetch_us_fundamentals(sym)
         if not f:
-            time.sleep(0.2)
             continue
-        fund_ok += 1
         sdf = raw_dfs[sym]
         last_close = float(sdf["Close"].iloc[-1])
         high_52w = float(sdf["High"].tail(252).max())
@@ -335,51 +328,62 @@ def main():
         hit_52w = last_close > (0.80 * high_52w)
         hit_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60
         hit_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60
-        hit_cm_macd, cm_diff = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
 
-        if hit_monthly or hit_weekly or hit_52w or hit_cm_macd:
-            if hit_monthly:
-                passed["monthly_rsi"].append(sym)
-            if hit_weekly:
-                passed["weekly_rsi"].append(sym)
-            if hit_52w:
-                passed["high_52w"].append(sym)
-            if hit_cm_macd:
-                passed["cm_macd"].append(sym)
+        cm_diffs = {}
+        hit_any_cm = False
+        for b_id, b_obj in benchmarks.items():
+            ok, diff_val = check_comp_mom_macd_cross(w_df, b_obj["w"], lookback_weeks=5)
+            cm_diffs[b_id] = diff_val
+            if ok:
+                hit_any_cm = True
 
-            fund_map[sym] = f
-            tech_cache[sym] = {
-                "symbol": sym,
-                "cmp": round(last_close, 2),
-                "down_pct": down_pct,
-                "cm_diff": cm_diff,
-                "candles_d": format_candles(sdf, 500),
-                "candles_w": format_candles(w_df, 260),
-                "candles_m": format_candles(m_df, 120),
-            }
-        time.sleep(0.25)
+        if not (hit_52w or hit_weekly or hit_monthly or hit_any_cm):
+            continue
 
-    charts, screens_out = {}, {}
+        if hit_monthly:
+            passed["monthly_rsi"].append(sym)
+        if hit_weekly:
+            passed["weekly_rsi"].append(sym)
+        if hit_52w:
+            passed["high_52w"].append(sym)
+        if hit_any_cm:
+            passed["cm_macd"].append(sym)
+
+        fund_map[sym] = f
+        tech_map[sym] = {
+            "cmp": round(last_close, 2),
+            "down_pct": down_pct,
+            "w_rsi": round(float(w_rsi.iloc[-1]), 1) if len(w_rsi) else None,
+            "m_rsi": round(float(m_rsi.iloc[-1]), 1) if len(m_rsi) else None,
+            "cm_diffs": cm_diffs,
+        }
+        charts[sym] = {
+            "d": format_candles(sdf, 250),
+            "w": format_candles(w_df, 120),
+            "m": format_candles(m_df, 60),
+        }
+        time.sleep(0.2)
+
+    screens_out = {}
     for key, sym_list in passed.items():
         rows = []
         for sym in sym_list:
             if sym in fund_map:
-                t = tech_cache[sym]
-                rows.append({"symbol": sym, "cmp": t["cmp"], "down_pct": t["down_pct"], "cm_diff": t.get("cm_diff"), **fund_map[sym]})
-                if sym not in charts:
-                    charts[sym] = {"d": t["candles_d"], "w": t["candles_w"], "m": t["candles_m"]}
+                rows.append({"symbol": sym, **tech_map[sym], **fund_map[sym]})
         screens_out[key] = score_and_rank(rows)
 
     counts = {k: len(v) for k, v in screens_out.items()}
-    elapsed = round(time.time() - start_ts, 1)
-    print(f"Elapsed: {elapsed}s | Benchmark: {benchmark['symbol']} | Fundamentals passed: {fund_ok} | Screen counts: {counts}")
-
+    print(f"Screen counts: {counts} | Screened charts: {len(charts)}")
     if sum(counts.values()) == 0:
         raise RuntimeError(f"All US screens empty ({counts}); preserving existing {OUT_FILE}.")
 
     payload = {
         "updated_at": datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST"),
-        "benchmark": benchmark,
+        "default_benchmark": default_bench_id,
+        "benchmarks": {
+            k: {"id": v["id"], "label": v["label"], "resolved_symbol": v["resolved_symbol"]}
+            for k, v in benchmarks.items()
+        },
         "screens": screens_out,
         "charts": charts,
     }
@@ -387,7 +391,6 @@ def main():
     with open(tmp_file, "w", encoding="utf-8") as f:
         json.dump(payload, f, separators=(",", ":"))
     os.replace(tmp_file, OUT_FILE)
-    print(f"Saved {OUT_FILE} successfully.")
 
 
 if __name__ == "__main__":
