@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>US Gems Screener</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; background: #0f172a; color: #e2e8f0; }
+    .meta { color: #94a3b8; margin-bottom: 16px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    button.active { background: #2563eb; border-color: #3b82f6; }
+    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 8px; overflow: hidden; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 14px; }
+    th { background: #0f172a; color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <h1>US Gems Screener</h1>
+  <div class="meta" id="meta">Loading us_data.json...</div>
+  <div class="tabs" id="tabs"></div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Symbol</th><th>Name</th><th>CMP</th><th>Down %</th>
+        <th>MCap ($M)</th><th>P/B</th><th>ROE %</th><th>P/S</th><th>P/E</th><th>Score</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    const LABELS = {
+      high_52w: "Near 52W High",
+      weekly_rsi: "Weekly RSI Cross",
+      monthly_rsi: "Monthly RSI Cross",
+      cm_macd: "Comp Mom + MACD"
+    };
+    let data = null;
+    let activeKey = "high_52w";
+
+    function render() {
+      const tabsEl = document.getElementById("tabs");
+      tabsEl.innerHTML = "";
+      Object.keys(LABELS).forEach((key) => {
+        const list = (data.screens && data.screens[key]) || [];
+        const btn = document.createElement("button");
+        btn.textContent = `${LABELS[key]} (${list.length})`;
+        if (key === activeKey) btn.className = "active";
+        btn.onclick = () => { activeKey = key; render(); };
+        tabsEl.appendChild(btn);
+      });
+
+      const rows = (data.screens && data.screens[activeKey]) || [];
+      const tbody = document.getElementById("rows");
+      tbody.innerHTML = rows.map((r) => `
+        <tr>
+          <td>${r.rank ?? ""}</td>
+          <td><strong>${r.symbol ?? ""}</strong></td>
+          <td>${r.name ?? ""}</td>
+          <td>${r.cmp ?? ""}</td>
+          <td>${r.down_pct ?? ""}</td>
+          <td>${r.mcap_m ?? ""}</td>
+          <td>${r.pb ?? "-"}</td>
+          <td>${r.roce ?? "-"}</td>
+          <td>${r.ps ?? "-"}</td>
+          <td>${r.pe ?? "-"}</td>
+          <td>${r.score ?? ""}</td>
+        </tr>
+      `).join("");
+    }
+
+    fetch("./us_data.json")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        data = json;
+        const bench = json.benchmark?.symbol || "n/a";
+        document.getElementById("meta").textContent =
+          `Updated: ${json.updated_at \vert{}\vert{} "unknown"} \vert{} Benchmark: ${bench}`;
+        const firstWithData = Object.keys(LABELS).find((k) => (json.screens?.[k]?.length || 0) > 0);
+        if (firstWithData) activeKey = firstWithData;
+        render();
+      })
+      .catch((err) => {
+        document.getElementById("meta").textContent =
+          `Could not load us_data.json (${err.message}). Run the workflow first to generate it.`;
+      });
+  </script>
+</body>
+</html>
