@@ -5,89 +5,238 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>US Gems Screener</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 24px; background: #0f172a; color: #e2e8f0; }
-    .meta { color: #94a3b8; margin-bottom: 16px; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-    button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    body { font-family: system-ui, sans-serif; margin: 20px; background: #0f172a; color: #e2e8f0; }
+    .top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .meta { color: #94a3b8; font-size: 13px; }
+    .controls, .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+    input, select, button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; padding: 7px 11px; border-radius: 6px; font-size: 13px; }
+    button { cursor: pointer; }
     button.active { background: #2563eb; border-color: #3b82f6; }
     table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 8px; overflow: hidden; }
-    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; font-size: 14px; }
-    th { background: #0f172a; color: #93c5fd; }
+    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #334155; font-size: 13px; }
+    th { background: #0b1220; color: #93c5fd; cursor: pointer; user-select: none; }
+    tr:hover { background: #273549; cursor: pointer; }
+    #chartBox { margin-top: 16px; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 14px; display: none; }
+    canvas { width: 100%; height: 220px; display: block; }
   </style>
 </head>
 <body>
-  <h1>US Gems Screener</h1>
-  <div class="meta" id="meta">Loading us_data.json...</div>
+  <div class="top">
+    <div>
+      <h1 style="margin:0 0 4px;">US Gems Screener (Filtered Only)</h1>
+      <div class="meta" id="meta">Loading us_data.json...</div>
+    </div>
+    <div class="controls">
+      <label for="benchSelect" class="meta">Benchmark:</label>
+      <select id="benchSelect"></select>
+      <button id="exportCsv">Export CSV</button>
+    </div>
+  </div>
+
   <div class="tabs" id="tabs"></div>
+
+  <div class="controls">
+    <input id="searchInput" type="search" placeholder="Search symbol or name..." />
+    <select id="sectorFilter"><option value="">All Sectors</option></select>
+    <input id="minScore" type="number" min="0" max="100" step="1" placeholder="Min Score" style="width:110px;" />
+    <input id="minMcap" type="number" min="0" step="100" placeholder="Min MCap ($M)" style="width:130px;" />
+  </div>
+
   <table>
     <thead>
       <tr>
-        <th>#</th><th>Symbol</th><th>Name</th><th>CMP</th><th>Down %</th>
-        <th>MCap ($M)</th><th>P/B</th><th>ROE %</th><th>P/S</th><th>P/E</th><th>Score</th>
+        <th data-col="rank">#</th>
+        <th data-col="symbol">Symbol</th>
+        <th data-col="name">Name</th>
+        <th data-col="sector">Sector</th>
+        <th data-col="cmp">CMP</th>
+        <th data-col="down_pct">Down %</th>
+        <th data-col="w_rsi">W-RSI</th>
+        <th data-col="m_rsi">M-RSI</th>
+        <th data-col="cm_diff">BM Diff</th>
+        <th data-col="mcap_m">MCap ($M)</th>
+        <th data-col="score">Score</th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
   </table>
 
+  <div id="chartBox">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <strong id="chartTitle">Chart</strong>
+      <div class="controls" style="margin:0;">
+        <button class="tfBtn active" data-tf="d">Daily</button>
+        <button class="tfBtn" data-tf="w">Weekly</button>
+        <button class="tfBtn" data-tf="m">Monthly</button>
+        <button id="closeChart">Close</button>
+      </div>
+    </div>
+    <canvas id="priceCanvas" width="1100" height="220"></canvas>
+  </div>
+
   <script>
     const LABELS = {
-      high_52w: "Near 52W High",
-      weekly_rsi: "Weekly RSI Cross",
-      monthly_rsi: "Monthly RSI Cross",
+      high_52w: "52W High",
+      weekly_rsi: "Weekly RSI",
+      monthly_rsi: "Monthly RSI",
       cm_macd: "Comp Mom + MACD"
     };
-    let data = null;
-    let activeKey = "high_52w";
+    let data = null, activeTab = "high_52w", activeBench = "^RUT", sortCol = "rank", sortAsc = true;
+    let selectedSym = null, activeTf = "d";
+
+    function getRows() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const sector = document.getElementById("sectorFilter").value;
+      const minScore = parseFloat(document.getElementById("minScore").value) || 0;
+      const minMcap = parseFloat(document.getElementById("minMcap").value) || 0;
+
+      let rows = ((data?.screens?.[activeTab]) || []).map((r) => ({
+        ...r,
+        cm_diff: r.cm_diffs?.[activeBench] ?? null
+      }));
+
+      rows = rows.filter((r) => {
+        if (q && !String(r.symbol).toLowerCase().includes(q) && !String(r.name).toLowerCase().includes(q)) return false;
+        if (sector && r.sector !== sector) return false;
+        if ((r.score ?? 0) < minScore) return false;
+        if ((r.mcap_m ?? 0) < minMcap) return false;
+        return true;
+      });
+
+      rows.sort((a, b) => {
+        const av = a[sortCol], bv = b[sortCol];
+        if (av == null && bv == null) return 0;
+        if (av == null) return 1;
+        if (bv == null) return -1;
+        return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * (sortAsc ? 1 : -1);
+      });
+      return rows;
+    }
+
+    function drawChart() {
+      const series = data?.charts?.[selectedSym]?.[activeTf] || [];
+      const canvas = document.getElementById("priceCanvas");
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!series.length) return;
+      const closes = series.map((p) => p.c);
+      const min = Math.min(...closes), max = Math.max(...closes);
+      const span = (max - min) || 1;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      closes.forEach((c, i) => {
+        const x = (i / Math.max(closes.length - 1, 1)) * (canvas.width - 20) + 10;
+        const y = canvas.height - 14 - ((c - min) / span) * (canvas.height - 28);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
 
     function render() {
       const tabsEl = document.getElementById("tabs");
       tabsEl.innerHTML = "";
-      Object.keys(LABELS).forEach((key) => {
-        const list = (data.screens && data.screens[key]) || [];
+      Object.keys(LABELS).forEach((k) => {
+        const cnt = data?.screens?.[k]?.length || 0;
         const btn = document.createElement("button");
-        btn.textContent = `${LABELS[key]} (${list.length})`;
-        if (key === activeKey) btn.className = "active";
-        btn.onclick = () => { activeKey = key; render(); };
+        btn.textContent = `${LABELS[k]} (${cnt})`;
+        if (k === activeTab) btn.className = "active";
+        btn.onclick = () => { activeTab = k; render(); };
         tabsEl.appendChild(btn);
       });
 
-      const rows = (data.screens && data.screens[activeKey]) || [];
-      const tbody = document.getElementById("rows");
-      tbody.innerHTML = rows.map((r) => `
-        <tr>
+      const rows = getRows();
+      document.getElementById("rows").innerHTML = rows.map((r) => `
+        <tr data-sym="${r.symbol}">
           <td>${r.rank ?? ""}</td>
-          <td><strong>${r.symbol ?? ""}</strong></td>
+          <td><strong>${r.symbol}</strong></td>
           <td>${r.name ?? ""}</td>
+          <td>${r.sector ?? ""}</td>
           <td>${r.cmp ?? ""}</td>
           <td>${r.down_pct ?? ""}</td>
+          <td>${r.w_rsi ?? "-"}</td>
+          <td>${r.m_rsi ?? "-"}</td>
+          <td>${r.cm_diff ?? "-"}</td>
           <td>${r.mcap_m ?? ""}</td>
-          <td>${r.pb ?? "-"}</td>
-          <td>${r.roce ?? "-"}</td>
-          <td>${r.ps ?? "-"}</td>
-          <td>${r.pe ?? "-"}</td>
-          <td>${r.score ?? ""}</td>
+          <td><strong>${r.score ?? ""}</strong></td>
         </tr>
       `).join("");
+
+      document.querySelectorAll("#rows tr").forEach((tr) => {
+        tr.onclick = () => {
+          selectedSym = tr.dataset.sym;
+          document.getElementById("chartTitle").textContent = `${selectedSym} (${activeTf.toUpperCase()})`;
+          document.getElementById("chartBox").style.display = "block";
+          drawChart();
+        };
+      });
     }
 
-    fetch("./us_data.json")
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
+    fetch(`./us_data.json?t=${Date.now()}`, { cache: "no-store" })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((json) => {
         data = json;
-        const bench = json.benchmark?.symbol || "n/a";
-        document.getElementById("meta").textContent =
-          `Updated: ${json.updated_at \vert{}\vert{} "unknown"} \vert{} Benchmark: ${bench}`;
-        const firstWithData = Object.keys(LABELS).find((k) => (json.screens?.[k]?.length || 0) > 0);
-        if (firstWithData) activeKey = firstWithData;
+        const sel = document.getElementById("benchSelect");
+        const benches = json.benchmarks || {};
+        sel.innerHTML = Object.values(benches).map((b) =>
+          `<option value="${b.id}">${b.label} (${b.resolved_symbol})</option>`
+        ).join("");
+        activeBench = json.default_benchmark || Object.keys(benches)[0] || "^RUT";
+        sel.value = activeBench;
+        sel.onchange = () => { activeBench = sel.value; render(); };
+
+        const sectors = new Set();
+        Object.values(json.screens || {}).flat().forEach((r) => r.sector && sectors.add(r.sector));
+        const secEl = document.getElementById("sectorFilter");
+        [...sectors].sort().forEach((s) => {
+          const op = document.createElement("option");
+          op.value = s; op.textContent = s; secEl.appendChild(op);
+        });
+
+        activeTab = Object.keys(LABELS).find((k) => (json.screens?.[k]?.length || 0) > 0) || "high_52w";
+        document.getElementById("meta").textContent = `Updated: ${json.updated_at || "n/a"}`;
         render();
       })
       .catch((err) => {
-        document.getElementById("meta").textContent =
-          `Could not load us_data.json (${err.message}). Run the workflow first to generate it.`;
+        document.getElementById("meta").textContent = `Failed to load us_data.json: ${err.message}`;
       });
+
+    ["searchInput", "sectorFilter", "minScore", "minMcap"].forEach((id) =>
+      document.getElementById(id).addEventListener("input", render)
+    );
+    document.querySelectorAll("th[data-col]").forEach((th) => {
+      th.onclick = () => {
+        const col = th.dataset.col;
+        sortAsc = sortCol === col ? !sortAsc : false;
+        sortCol = col;
+        render();
+      };
+    });
+    document.querySelectorAll(".tfBtn").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tfBtn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTf = btn.dataset.tf;
+        if (selectedSym) {
+          document.getElementById("chartTitle").textContent = `${selectedSym} (${activeTf.toUpperCase()})`;
+          drawChart();
+        }
+      };
+    });
+    document.getElementById("closeChart").onclick = () => {
+      document.getElementById("chartBox").style.display = "none";
+    };
+    document.getElementById("exportCsv").onclick = () => {
+      const rows = getRows();
+      if (!rows.length) return;
+      const cols = ["rank", "symbol", "name", "sector", "cmp", "down_pct", "w_rsi", "m_rsi", "cm_diff", "mcap_m", "score"];
+      const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => JSON.stringify(r[c] ?? "")).join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `us_${activeTab}_${activeBench}.csv`;
+      a.click();
+    };
   </script>
 </body>
 </html>
